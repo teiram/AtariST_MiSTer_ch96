@@ -1,0 +1,31 @@
+# Atari ST on the Chameleon96: files.qip without AtariST.sdc and rtl/sdram.v, plus rtl/ch96 and the PSRAM stack.
+# Keep the core files in step with files.qip.
+set_global_assignment -name QIP_FILE rtl/fx68k/fx68k.qip
+set_global_assignment -name QIP_FILE rtl/gstmcu/gstmcu.qip
+set_global_assignment -name QIP_FILE rtl/ikbd/ikbd.qip
+set_global_assignment -name QIP_FILE rtl/mfp/mfp.qip
+set_global_assignment -name QIP_FILE rtl/fdc1772/fdc1772.qip
+set_global_assignment -name VERILOG_FILE rtl/acsi.v
+set_global_assignment -name VERILOG_FILE rtl/viking.v
+set_global_assignment -name VERILOG_FILE rtl/mste_ctrl.v
+set_global_assignment -name VERILOG_FILE rtl/acia.v
+set_global_assignment -name VERILOG_FILE rtl/dma.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ym2149.sv
+set_global_assignment -name VHDL_FILE rtl/vol_table_array.vhd
+set_global_assignment -name VERILOG_FILE rtl/ste_joypad.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/stBlitter.sv
+set_global_assignment -name VERILOG_FILE rtl/linedoubler.v
+set_global_assignment -name VERILOG_FILE rtl/cubase2_dongle.v
+set_global_assignment -name VERILOG_FILE rtl/cubase3_dongle.v
+set_global_assignment -name VERILOG_FILE hps_ext.v
+set_global_assignment -name SYSTEMVERILOG_FILE AtariST.sv
+
+set_global_assignment -name QIP_FILE template/sys/psram/psram.qip
+set_global_assignment -name QIP_FILE template/sys/psram/psram_pair.qip
+set_global_assignment -name VERILOG_FILE rtl/ch96/pll_ch96.v
+set_instance_assignment -name PLL_COMPENSATION_MODE DIRECT -to "*pll_ch96_0002*|altera_pll:altera_pll_i*|*"
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/st_ram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ch96/rom_ch96.sv
+# fixed placement of the PSRAM pad-facing registers (template/sys/psram/README.md)
+source template/sys/psram/psram_place.tcl
+psram_place "sys_top:sys_top|emu:emu|st_ram:st_ram|psram_pair:pair|psram:psram1" "sys_top:sys_top|emu:emu|st_ram:st_ram|psram_pair:pair|psram:psram2"

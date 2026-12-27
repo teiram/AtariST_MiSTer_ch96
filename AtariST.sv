@@ -23,7 +23,11 @@
 
 module emu
 (
+`ifdef MISTER_CHAMELEON96
+	`include "template/sys/emu_ports.vh"
+`else
 	`include "sys/emu_ports.vh"
+`endif
 );
 
 assign ADC_BUS  = 'Z;
@@ -37,13 +41,17 @@ assign AUDIO_MIX = 0;
 
 assign LED_USER  = ~&floppy_sel;
 assign LED_DISK  = 0;
+`ifndef MISTER_CHAMELEON96
 assign LED_POWER = 0;
+`endif
 assign BUTTONS   = 0;
 assign VGA_SCALER  = 0;
 assign VGA_DISABLE = 0;
 assign HDMI_FREEZE = 0;
 
+`ifndef MISTER_CHAMELEON96
 assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = 0;
+`endif
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
 wire       vcrop_en = status[42];
@@ -71,6 +79,43 @@ video_freak video_freak
 wire pll_locked;
 wire clk_128, clk_96, clk_32, clk_2;
 
+`ifdef MISTER_CHAMELEON96
+// one PLL: the stock clocks plus clk_ram = 4 x clk_32 for the PSRAMs, phase aligned, and its copy
+// clk_cap, phase-stepped by the calibration
+wire clk_ram, clk_cap;
+wire pll_phase_en, pll_updn, pll_phase_done;
+wire [4:0] pll_cntsel;
+pll_ch96 pll
+(
+	.refclk   (CLK_50M),
+	.rst      (1'b0),
+	.outclk_0 (clk_32),
+	.outclk_1 (clk_ram),
+	.outclk_2 (clk_cap),
+	.outclk_3 (clk_96),
+	.outclk_4 (clk_2),
+	.locked   (pll_locked),
+	.phase_en (pll_phase_en),
+	.scanclk  (CLK_50M),
+	.updn     (pll_updn),
+	.cntsel   (pll_cntsel),
+	.phase_done(pll_phase_done)
+);
+
+wire psram_ok;
+wire [63:0] cal_status;
+reg  psram_ready = 0;      // clk_32: both PSRAMs calibrated
+reg  psram_ok_d = 0;
+always @(posedge clk_32) {psram_ready, psram_ok_d} <= {psram_ok_d, psram_ok};
+wire rom_nrdy, rom_up_busy;
+wire ioctl_pend;           // an uploaded word waits for its bus slot
+
+// PSRAM calibration failed after all retries: the power LED blinks (~1 Hz)
+wire psram_cal_fail;
+reg [24:0] led_cnt = 0;
+always @(posedge clk_32) led_cnt <= led_cnt + 1'd1;
+assign LED_POWER = {psram_cal_fail, psram_cal_fail & led_cnt[24]};
+`else
 pll pll
 (
 	.refclk   (CLK_50M),
@@ -79,6 +124,7 @@ pll pll
 	.outclk_2 (clk_2),
 	.locked   (pll_locked)
 );
+`endif
 
 wire init = ~pll_locked | RESET;
 
@@ -166,6 +212,9 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(2)) hps_io
 	.ioctl_wr(ioctl_wr),
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
+`ifdef MISTER_CHAMELEON96
+	.ioctl_wait(~psram_ready | rom_up_busy | ioctl_pend),
+`endif
 
 	.sd_lba('{sd_lba,sd_lba}),
 	.sd_blk_cnt('{fdc_blk_cnt,fdc_blk_cnt}),
@@ -395,9 +444,25 @@ assign CLK_VIDEO = clk_96;
 assign CE_PIXEL  = stvid_ce;
 assign VGA_SL    = (~mode[1] & ~viking_active) ? scanlines : 2'b00;
 assign VGA_F1    = 0;
+`ifdef ST_DIAG
+wire   [7:0] R, G, B;
+wire  [63:0] dg1, dg2, dg3, dg4, dg5, dg6, dg7;
+diag_ch96 diag (
+	.clk(clk_32), .psram_ready(psram_ready), .reset(reset), .cpu_rst_n(cpu_reset_n_o), .berr_n(berr_n), .as_n(as_n), .rw(rw), .uds_n(uds_n), .lds_n(lds_n),
+	.dtack_n(dtack_n), .rom_n(rom_n), .rom_nrdy(rom_nrdy), .ram_n(ram_n), .cpu_bus(~blitter_has_bus), .iack(fc0 & fc1 & fc2 & ~as_n), .addr(mbus_a), .din(cpu_din), .dout(mbus_dout),
+	.up_wr(data_wr & dio_download & up_rom), .up_data(dio_data),
+	.row1(dg1), .row2(dg2), .row3(dg3), .row4(dg4), .row5(dg5), .row6(dg6), .row7(dg7)
+);
+hex_overlay #(.X0(8), .Y0(24)) overlay (
+	.clk(clk_96), .ce_pix(stvid_ce), .enable(1'b1), .hblank(stvid_hbl), .vblank(stvid_vbl),
+	.row0(cal_status), .row1(dg1), .row2(dg2), .row3(dg3), .row4(dg4), .row5(dg5), .row6(dg6), .row7(dg7),
+	.r_in({stvid_r, stvid_r}), .g_in({stvid_g, stvid_g}), .b_in({stvid_b, stvid_b}), .r_out(R), .g_out(G), .b_out(B)
+);
+`else
 wire   [7:0] R   = {stvid_r, stvid_r};
 wire   [7:0] G   = {stvid_g, stvid_g};
 wire   [7:0] B   = {stvid_b, stvid_b};
+`endif
 
 gamma_fast gamma
 (
@@ -571,7 +636,11 @@ always @(posedge clk_32) begin
 		reset <= 1;
 		cnt <= cnt + 1'd1;
 	end
+`ifdef MISTER_CHAMELEON96
+	if(RESET | buttons[1] | status[0] | ~psram_ready) cnt <= 0;
+`else
 	if(RESET | buttons[1] | status[0]) cnt <= 0;
+`endif
 end
 
 reg peripheral_reset;
@@ -656,13 +725,24 @@ wire [15:0] mbus_dout = !rdat_n ? shifter_dout :
                         ~rdy_i ? dma_data_out :
                         cpu_dout;
 
+`ifdef MISTER_CHAMELEON96
+// at 16 MHz the CPU takes the data 3-4 clk_32 after DTACK, before the PSRAM word is there (6 clk_32
+// after RAS): RAM reads hold DTACK for 4 clk_32
+wire        ram_n;
+reg   [3:0] ram_dt = 4'b1111;
+always @(posedge clk_32) ram_dt <= mcu_dtack_n ? 4'b1111 : {ram_dt[2:0], 1'b0};
+wire        ram_nrdy = use_16mhz & ~as_n & rw & ~ram_n & ram_dt[3];
+wire        dtack_n = (mcu_dtack_n_adj | rom_nrdy | ram_nrdy) & ~mfp_dtack & ~mste_ctrl_sel & ~vme_sel & blitter_dtack_n;
+`else
 wire        dtack_n = mcu_dtack_n_adj & ~mfp_dtack & ~mste_ctrl_sel & ~vme_sel & blitter_dtack_n;
+`endif
 
 /* ------------------------------------------------------------------------------ */
 /* ------------------------------ GSTMCU + Shifter ------------------------------ */
 /* ------------------------------------------------------------------------------ */
 
 wire pal;
+wire pk_ras, pk_rd;
 gstmcu gstmcu (
 	.clk32      ( clk_32 ),
 	.resb       ( ~reset ),
@@ -709,7 +789,11 @@ gstmcu gstmcu (
 	.ROM5_N     ( rom5_n ),
 	.ROM6_N     ( rom6_n ),
 	.ROMP_N     ( romp_n ),
+`ifdef MISTER_CHAMELEON96
+	.RAM_N      ( ram_n ),
+`else
 	.RAM_N      ( ),
+`endif
 	.RAS0_N     ( ras0_n ),
 	.RAS1_N     ( ras1_n ),
 	.RAM_LDS    ( ram_lds ),
@@ -751,7 +835,9 @@ gstmcu gstmcu (
 	.turbo         ( turbo_bus ),
 	.viking_at_c0  ( viking_enable && !steroids ),
 	.viking_at_e8  ( viking_enable &&  steroids ),
-	.bus_cycle     ( bus_cycle )
+	.bus_cycle     ( bus_cycle ),
+	.PK_RAS        ( pk_ras    ),
+	.PK_RD         ( pk_rd     )
 );
 
 wire       ce_pix;
@@ -825,7 +911,11 @@ wire viking_pix;
 wire [23:1] viking_vaddr;
 wire viking_read;
 
+`ifdef MISTER_CHAMELEON96
+viking #(.SYNC(14)) viking (      // the PSRAM burst ends 21 pclk after the slot starts
+`else
 viking viking (
+`endif
 	.pclk      ( clk_96          ),
 	.himem     ( steroids        ),
 	.bus_sync  ( mhz8_en1 & viking_cycle ), // 2 MHz bus sync
@@ -856,7 +946,12 @@ always @(posedge clk_32)
 		// the RAM cycle changes only during horizontal sync: changed inside a displayed
 		// line the shifter's loads move against its pixel counter, it reloads only every
 		// second word group from then on, and nothing brings it back (vertical bars)
+`ifdef MISTER_CHAMELEON96
+		// no 125 ns RAM cycle with the PSRAMs: Mega STE and STEroids run the CPU at 16 MHz on the normal bus
+		turbo_bus <= 0;
+`else
 		if (~hsync_n) turbo_bus <= (enable_cache | steroids);
+`endif
 	end
 
 wire        fx68_phi1 = use_16mhz ?  clk16_en : mhz8_en1;
@@ -1348,9 +1443,12 @@ wire ram_we = ~ram_we_n;
 // TOS/cartridge upload via data_io
 reg tos192k = 1'b0;
 
-always @(posedge clk_32) begin
-	reg dio_data_in_strobe_uioD;
+reg dio_data_in_strobe_uioD = 0;
+`ifdef MISTER_CHAMELEON96
+assign ioctl_pend = (dio_data_in_strobe_uio ^ dio_data_in_strobe_uioD) | data_wr;
+`endif
 
+always @(posedge clk_32) begin
 	ras_n_d <= ras_n;
 	data_wr <= 1'b0;
 	if (cpu_precycle && mhz8_en1) begin
@@ -1399,6 +1497,73 @@ wire [15:0] ram_data_out;
 wire [63:0] ram_data_out64;
 wire [15:0] rom_data_out;
 
+`ifdef MISTER_CHAMELEON96
+assign {SDRAM_CKE, SDRAM_CLK, SDRAM_A, SDRAM_BA, SDRAM_DQML, SDRAM_DQMH} = 0;
+assign {SDRAM_nCS, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nWE} = 4'hF;
+assign SDRAM_DQ = 'Z;
+assign PSRAM_SCLK  = clk_ram;
+assign PSRAM2_SCLK = clk_ram;
+
+// RAM on the two PSRAMs. A read is announced one clk_32 before RAS falls (bus_cycle 0: CPU slot,
+// 3: video slot, where the Viking card reads instead when it is on).
+wire pk_vik_slot = (bus_cycle == 3) & viking_active & viking_read;
+wire up_rom      = &dio_data_addr[23:21];          // uploads at $E00000 and above: TOS and cartridge
+
+st_ram st_ram (
+	.clk_ram       ( clk_ram                  ),
+	.clk_cap       ( clk_cap                  ),
+	.clk_50        ( CLK_50M                  ),
+	.locked        ( pll_locked               ),
+	.ready         ( psram_ok                 ),
+	.cal_fail      ( psram_cal_fail           ),
+	.cal_status    ( cal_status               ),
+
+	.mhz8_en1      ( mhz8_en1                 ),
+	.pk_rd         ( ((bus_cycle == 0) | (bus_cycle == 3)) & (pk_vik_slot | (pk_ras & pk_rd & |ram_a & ram_en & ~dio_download)) ),
+	.pk_vik        ( pk_vik_slot              ),
+	.pk_addr       ( pk_vik_slot ? viking_vaddr : ram_a ),
+	.wr            ( sdram_req & sdram_we & ~(dio_download & up_rom) ),
+	.wr_addr       ( sdram_address            ),
+	.wr_ds         ( { sdram_uds, sdram_lds } ),
+	.wr_data       ( ram_data_in              ),
+	.dout          ( ram_data_out             ),
+	.dout64        ( ram_data_out64           ),
+
+	.phase_en      ( pll_phase_en             ),
+	.updn          ( pll_updn                 ),
+	.cntsel        ( pll_cntsel               ),
+	.phase_done    ( pll_phase_done           ),
+
+	.ce1_n(PSRAM_CE_N),  .sio1_out(PSRAM_SIO_OUT),  .sio1_oe(PSRAM_SIO_OE),  .sio1_in(PSRAM_SIO_IN),
+	.ce2_n(PSRAM2_CE_N), .sio2_out(PSRAM2_SIO_OUT), .sio2_oe(PSRAM2_SIO_OE), .sio2_in(PSRAM2_SIO_IN)
+);
+
+// TOS and cartridge in DDR3
+assign DDRAM_CLK = clk_96;
+rom_ch96 rom_ch96 (
+	.clk_32        ( clk_32                   ),
+	.sel           ( ~rom_n                   ),
+	.addr          ( rom_a                    ),
+	.nrdy          ( rom_nrdy                 ),
+	.q             ( rom_data_out             ),
+	.up_wr         ( data_wr & dio_download & up_rom ),
+	.up_addr       ( dio_data_addr[23:1]      ),
+	.up_data       ( dio_data                 ),
+	.up_busy       ( rom_up_busy              ),
+
+	.clk_96        ( clk_96                   ),
+	.m_address     ( DDRAM_ADDR               ),
+	.m_burstcount  ( DDRAM_BURSTCNT           ),
+	.m_read        ( DDRAM_RD                 ),
+	.m_write       ( DDRAM_WE                 ),
+	.m_writedata   ( DDRAM_DIN                ),
+	.m_byteenable  ( DDRAM_BE                 ),
+	.m_waitrequest ( DDRAM_BUSY               ),
+	.m_readdata    ( DDRAM_DOUT               ),
+	.m_readdatavalid( DDRAM_DOUT_READY        )
+);
+
+`else
 assign SDRAM_CKE = 1'b1;
 
 sdram sdram (
@@ -1432,5 +1597,6 @@ sdram sdram (
 	.rom_addr      ( rom_a                    ),
 	.rom_dout      ( rom_data_out             )
 );
+`endif
 
 endmodule

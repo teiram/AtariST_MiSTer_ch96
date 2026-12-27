@@ -23,7 +23,7 @@
 // configurable in any way. It just etches data from ram and displays
 // it on screen.
 
-module viking
+module viking #(parameter SYNC = 2) // pclk from the bus sync to the memory data, less two
 (
 	input             pclk,      // pixel clock
 
@@ -75,7 +75,7 @@ reg [63:0] line[32];
 
 always @(posedge pclk) begin
 	reg [4:0] cnt;
-	reg [2:0] sync;
+	reg [SYNC:0] sync;
 	reg       bus_syncD;
 
 	sync <= sync << 1;
@@ -83,7 +83,7 @@ always @(posedge pclk) begin
 	bus_syncD <= bus_sync;
 	if (~bus_syncD & bus_sync) sync <= 1;
 
-	if(sync[2]) begin
+	if(sync[SYNC]) begin
 		if(read) begin
 			line[cnt] <= { data[15:0], data[31:16], data[47:32], data[63:48] };
 			cnt <= cnt + 1'd1;

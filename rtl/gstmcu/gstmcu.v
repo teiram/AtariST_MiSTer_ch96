@@ -119,7 +119,11 @@ module gstmcu (
     input  turbo,          // double RAM speed
     input  viking_at_c0,   // RAM decode for the Viking card at 0xc00000
     input  viking_at_e8,   // RAM decode for the Viking card at 0xe80000
-    output [1:0] bus_cycle // compatibility signal for existing code
+    output [1:0] bus_cycle, // compatibility signal for existing code
+    // look-ahead (Chameleon96), valid while MHZ8_EN1 is high and turbo is off: RAS falls at the next
+    // clk32 edge, for a read of ADDR
+    output PK_RAS,
+    output PK_RD
 );
 
 ///////// ADDRESS BUS MUX ////////
@@ -606,6 +610,12 @@ stlatch udsl_l (clk32, 1'b0, !porb, turbo ? MHZ8 : clk4, iuds, udsl);
 wire rascyc = turbo ? ~time3_t : time0_s;
 assign RAS0_N = ~( (rascyc & addrselb & (~refb | (ram1a & vos))) | (~rascyc & ~addrselb & ram1a & ~ramcycb) );
 assign RAS1_N = ~( (rascyc & addrselb & (~refb | (ram2a & vos))) | (~rascyc & ~addrselb & ram2a & ~ramcycb) );
+
+// RAS0_N/RAS1_N with rascyc as it will be after the next clk32 edge (time0_s toggles there)
+wire pk_vid = ~time0_s & addrselb & (~refb | ((ram1a | ram2a) & vos));
+wire pk_cpu = time0_s & ~addrselb & (ram1a | ram2a) & ~ramcycb;
+assign PK_RAS = pk_vid | pk_cpu;
+assign PK_RD  = pk_vid | (pk_cpu & irwz);
 
 assign CAS0L_N = ~( (time2 & ~lcycsel & ram1a & vos) | (~time2 & lcycsel & ram1a & ~ramcycb & ldsl) );
 assign CAS0H_N = ~( (time2 & ~lcycsel & ram1a & vos) | (~time2 & lcycsel & ram1a & ~ramcycb & udsl) );
