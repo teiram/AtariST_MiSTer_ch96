@@ -44,6 +44,6 @@ for one line per bus cycle.
 
 ## Diagnostics
 
-Revision `AtariST_ch96_diag` draws eight rows of hex on the picture: calibration, reset vectors as read, upload count and sum, a
+Project `AtariST_ch96_diag.qpf` (its own, so that Quartus does not rewrite `AtariST_ch96.qpf`) draws eight rows of hex on the picture: calibration, reset vectors as read, upload count and sum, a
 check of RAM reads against the last writes, the first exception (`diag_ch96.sv` lists the fields). It misses timing on the
 overlay's own paths; do not publish it.
